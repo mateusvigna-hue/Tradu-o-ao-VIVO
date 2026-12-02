@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quem fala — Tradução ao vivo</title>
+<style>
+:root{--bg:#0f1216;--ink:#f1f3f5;--mute:#9aa3ae;--line:#262b33;--card:#171b21;--pt:#f2b705;--en:#2f5bea;--red:#d32f2f}
+@media(prefers-color-scheme:light){:root{--bg:#fbfbfa;--ink:#15181d;--mute:#5c6470;--line:#e4e6ea;--card:#fff}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));display:grid;gap:14px}
+h1{margin:0;font-size:24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+label{font-size:14px;color:var(--mute);display:block;margin-bottom:4px}
+input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px}
+button{font:inherit;font-weight:700;min-height:48px;border-radius:12px;border:0;padding:0 16px;cursor:pointer;background:var(--ink);color:var(--bg)}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1 1 160px}
+#mic{width:100%;min-height:84px;font-size:21px;border-radius:20px;background:var(--en);color:#fff}
+#mic.pt{background:var(--pt);color:#1d1600}
+#mic.on{background:var(--red);color:#fff}
+.live{min-height:26px;color:var(--mute);font-style:italic;overflow-wrap:anywhere}
+.st{font-size:14px;color:var(--mute)}
+.err{color:var(--red);font-weight:600}
+.log p{margin:0 0 10px;padding-left:10px;border-left:4px solid var(--line);overflow-wrap:anywhere}
+.qr{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+#qr{background:#fff;padding:8px;border-radius:10px;width:156px;height:156px}
+#link{font-weight:700;word-break:break-all}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎙 Quem fala</h1>
+
+  <section class="card" id="login">
+    <label for="pin">Senha de quem fala</label>
+    <div class="row"><input id="pin" type="password" inputmode="numeric" autocomplete="current-password"><button id="entrar">Entrar</button></div>
+    <p class="st" id="loginMsg"></p>
+  </section>
+
+  <div id="app" hidden>
+    <section class="card">
+      <label for="lang">Em que idioma você vai falar?</label>
+      <select id="lang">
+        <option value="en">Inglês → o público lê em português</option>
+        <option value="pt">Português → o público lê em inglês</option>
+      </select>
+    </section>
+
+    <button id="mic">Começar a transmitir</button>
+    <div class="live" id="live"></div>
+    <p class="st" id="st">Pronto.</p>
+
+    <section class="card">
+      <label for="txt">Ou digite uma frase</label>
+      <form class="row" id="f"><input id="txt" autocomplete="off"><button>Enviar</button></form>
+    </section>
+
+    <section class="card qr">
+      <div id="qr"></div>
+      <div style="flex:1 1 200px"><label>Link do público</label><div id="link"></div><p class="st">Mostre este QR Code ou mande o link para as pessoas abrirem no navegador.</p></div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between"><label style="margin:0">Últimas frases enviadas</label><button class="sec" id="limpar" style="flex:0 0 auto">Limpar tela do público</button></div>
+      <div class="log" id="log"></div>
+    </section>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $=s=>document.getElementById(s);
+const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}};
+let pin=LS('pin')||'';
+async function api(p,data){
+  const r=await fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,pin})});
+  if(r.status===401)throw new Error('senha');
+  if(!r.ok)throw new Error('falha');
+  return r.json();
+}
+
+// ---------- login ----------
+async function entrar(){
+  pin=$('pin').value.trim()||pin;
+  try{const r=await api('check',{});LS('pin',pin);$('login').hidden=true;$('app').hidden=false;iniciar(r.ouvintes)}
+  catch(e){$('loginMsg').textContent=e.message==='senha'?'Senha incorreta.':'Sem conexão com o servidor.';$('loginMsg').className='st err'}
+}
+$('entrar').onclick=entrar;
+$('pin').addEventListener('keydown',e=>{if(e.key==='Enter')entrar()});
+if(pin)entrar();
+
+function iniciar(n){
+  const url=location.origin+'/';
+  $('link').textContent=url;
+  try{new QRCode($('qr'),{text:url,width:140,height:140})}catch(e){$('qr').hidden=true}
+  $('st').textContent=n+' '+(n===1?'pessoa conectada':'pessoas conectadas')+'.';
+  const l=LS('lang');if(l)$('lang').value=l;
+  micUI();
+}
+
+// ---------- envio ----------
+function logLine(t){const p=document.createElement('p');p.textContent=t;$('log').prepend(p);while($('log').children.length>15)$('log').lastChild.remove()}
+async function enviar(text){
+  text=text.trim();if(!text)return;
+  logLine(text);
+  try{await api('line',{text,from:$('lang').value})}
+  catch(e){$('st').textContent='Falha ao enviar. Verifique a internet.';$('st').className='st err'}
+}
+let lastP=0,pTimer=null,pText='';
+function parcial(t){
+  pText=t;const now=Date.now();
+  if(now-lastP>600){lastP=now;api('partial',{text:t,from:$('lang').value}).catch(()=>{})}
+  else{clearTimeout(pTimer);pTimer=setTimeout(()=>{lastP=Date.now();api('partial',{text:pText,from:$('lang').value}).catch(()=>{})},600)}
+}
+$('f').addEventListener('submit',e=>{e.preventDefault();enviar($('txt').value);$('txt').value=''});
+$('limpar').onclick=()=>api('clear',{}).catch(()=>{});
+$('lang').onchange=()=>{LS('lang',$('lang').value);micUI();if(ligado){rec&&rec.abort()}};
+
+// ---------- microfone (reconhecimento de voz do navegador) ----------
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,ligado=false,ouvindo=false;
+function micUI(){
+  const b=$('mic');
+  b.className=ligado?'on':($('lang').value==='pt'?'pt':'');
+  b.textContent=ligado?'● Transmitindo — toque para parar':'🎙 Começar a transmitir';
+}
+function novoRec(){
+  const r=new SR();
+  r.lang=$('lang').value==='pt'?'pt-BR':'en-US';
+  r.continuous=false;        // uma frase por vez: mais estável no Android e no iPhone
+  r.interimResults=true;
+  r.maxAlternatives=1;
+  r.onstart=()=>{ouvindo=true;$('st').className='st';$('st').textContent='Ouvindo…'};
+  r.onresult=e=>{
+    let fin='',tmp='';
+    for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)fin+=t;else tmp+=t}
+    if(tmp){$('live').textContent=tmp;parcial(tmp)}
+    if(fin){$('live').textContent='';enviar(fin)}
+  };
+  r.onerror=e=>{
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){ligado=false;micUI();$('st').className='st err';$('st').textContent='O navegador bloqueou o microfone. Libere o acesso nas configurações do site.'}
+    else if(e.error!=='no-speech'&&e.error!=='aborted'){$('st').textContent='Microfone: '+e.error+'. Tentando de novo…'}
+  };
+  r.onend=()=>{ouvindo=false;if(ligado)setTimeout(()=>{if(ligado)try{rec=novoRec();rec.start()}catch(e){}},150)};
+  return r;
+}
+$('mic').onclick=()=>{
+  if(!SR){$('st').className='st err';$('st').textContent='Este navegador não reconhece voz. Use o Chrome (Android ou computador) ou o Safari no iPhone.';return}
+  if(ligado){ligado=false;micUI();try{rec.stop()}catch(e){}$('live').textContent='';$('st').textContent='Pausado.';api('partial',{text:'',from:$('lang').value}).catch(()=>{});return}
+  ligado=true;micUI();
+  try{rec=novoRec();rec.start()}catch(e){}
+  keepAwake();
+};
+
+// tela sempre ligada enquanto transmite
+async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(ligado)keepAwake()});
+</script>
+</body>
+</html>
